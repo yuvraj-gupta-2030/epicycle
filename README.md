@@ -2,7 +2,7 @@
 
 **Draw any loop. It turns into spinning circles, and every circle is a note.**
 
-Live demo: https://claude.ai/artifact/61HJM9WihdjP8aZ1LnJnsz
+Live demo of the project could be seen by downloading the index.html file.
 
 Epicycle is a single-file audiovisual toy. Sketch a shape with your mouse or finger and it is decomposed with a Fourier transform into a chain of rotating circles (epicycles). The chain redraws your shape in glowing rainbow trails, and the same circles drive a synthesizer, so every drawing has its own sound.
 
