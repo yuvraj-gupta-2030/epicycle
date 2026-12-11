@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Epicycle: draw a shape, hear it</title>
+<meta name="claude:search" content="Interactive audiovisual toy. Draw any loop and it is broken into spinning circles (a Fourier transform) that redraw it with glowing rainbow trails, while a synthesizer plays every circle as a pentatonic note with stereo panning and echo. Dark ink background, full-screen sketchpad. Similar to Fourier epicycle drawings and generative music toys.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#090b24;--fg:#eef0ff;--mut:#aab0d6;--acc:#9fb4ff;--pan:rgba(14,16,48,.66);color-scheme:dark;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#090b24}}
+:root[data-theme="dark"]{--bg:#090b24}
+html{height:100%;scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--fg);font:500 13px/1.45 ui-rounded,"SF Pro Rounded","Avenir Next",system-ui,sans-serif;user-select:none;-webkit-user-select:none}
+canvas{position:fixed;inset:0;width:100%;height:100%}
+#e{touch-action:none;cursor:crosshair}
+header{position:fixed;top:0;left:0;right:0;padding:calc(env(safe-area-inset-top,0px) + 16px) 20px 0;display:flex;justify-content:space-between;gap:16px;pointer-events:none}
+h1{margin:0;font:800 clamp(38px,9vw,84px)/.88 "Avenir Next","Arial Rounded MT Bold",ui-rounded,system-ui,sans-serif;letter-spacing:-.05em;background:linear-gradient(100deg,#9fb4ff,#ff9ad5,#ffd36e,#7affc9,#9fb4ff);background-size:300% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:sh 10s linear infinite}
+@keyframes sh{to{background-position:-300% 0}}
+header p{margin:10px 0 0;max-width:36ch;color:var(--mut)}
+header small{color:var(--mut);white-space:nowrap}
+#dock{position:fixed;left:50%;bottom:0;transform:translateX(-50%);width:min(780px,100%);padding:0 12px calc(env(safe-area-inset-bottom,0px) + 14px)}
+.pan{display:flex;flex-direction:column;gap:10px;padding:12px 14px;background:var(--pan);border:1px solid rgba(255,255,255,.14);border-radius:22px;-webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px)}
+.row{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}
+button{font:inherit;color:var(--fg);background:none;border:1px solid rgba(255,255,255,.22);border-radius:999px;padding:7px 14px;cursor:pointer;transition:background .2s,color .2s}
+button:hover{background:var(--fg);color:var(--bg)}
+label{display:flex;align-items:center;gap:8px;color:var(--mut)}
+input{accent-color:var(--acc);width:120px}
+#hud{margin-left:auto;color:var(--mut)}
+:focus-visible{outline:2px solid #fff;outline-offset:2px}
+@media (prefers-reduced-motion:reduce){h1{animation:none}}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas><canvas id="e"></canvas>
+<header>
+<div><h1>epicycle</h1><p>Draw any loop. It turns into spinning circles, and every circle is a note. Move up and down to sweep the filter.</p></div>
+<small>Made with Claude ✺</small>
+</header>
+<div id="dock"><div class="pan">
+<div class="row">
+<button data-s="heart">♥ heart</button><button data-s="inf">∞ infinity</button><button data-s="star">★ star</button><button data-s="burst">✺ burst</button><button id="mu">sound: off</button>
+</div>
+<div class="row">
+<label>circles<input id="circ" type="range" min="2" max="200" value="60"></label>
+<label>speed<input id="spd" type="range" min=".3" max="3" step=".1" value="1"></label>
+<span id="hud"></span>
+</div>
+</div></div>
+<script>
+const $=s=>document.querySelector(s),cv=$('#c'),ce=$('#e'),T=cv.getContext('2d'),E=ce.getContext('2d'),
+circ=$('#circ'),spd=$('#spd'),mu=$('#mu'),hudEl=$('#hud'),TAU=Math.PI*2,N=512,SC=[0,2,4,7,9],BG='9,11,36';
+let W,H,S=null,t=0,drawing=0,raw=[],prev=null,parts=[],A,bus,lp,vs=[],on=0;
+
+function wipe(){T.globalCompositeOperation='source-over';T.fillStyle='rgb('+BG+')';T.fillRect(0,0,W,H)}
+function fit(){const d=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;
+ for(const c of[cv,ce]){c.width=W*d;c.height=H*d;c.getContext('2d').setTransform(d,0,0,d,0,0)}wipe();prev=null}
+
+/* path -> N evenly spaced points -> Fourier coefficients (the circles) */
+function resample(p){
+ p=p.concat([p[0]]);const L=[0];
+ for(let i=1;i<p.length;i++)L[i]=L[i-1]+Math.hypot(p[i][0]-p[i-1][0],p[i][1]-p[i-1][1]);
+ const tot=L[L.length-1],o=[];let j=1;
+ for(let i=0;i<N;i++){const d=tot*i/N;while(L[j]<d&&j<p.length-1)j++;
+  const a=(d-L[j-1])/(L[j]-L[j-1]||1);
+  o.push([p[j-1][0]+(p[j][0]-p[j-1][0])*a,p[j-1][1]+(p[j][1]-p[j-1][1])*a])}
+ return o}
+function dft(p){
+ const cx=p.reduce((s,q)=>s+q[0],0)/N,cy=p.reduce((s,q)=>s+q[1],0)/N,out=[];
+ for(let k=-N/2;k<N/2;k++){let re=0,im=0;
+  for(let i=0;i<N;i++){const a=-TAU*k*i/N,x=p[i][0]-cx,y=p[i][1]-cy,c=Math.cos(a),s=Math.sin(a);re+=x*c-y*s;im+=x*s+y*c}
+  re/=N;im/=N;out.push({k,r:Math.hypot(re,im),ph:Math.atan2(im,re)})}
+ out.sort((a,b)=>b.r-a.r);return{c:out,cx,cy}}
+
+/* the chain of rotating circles at time t (0..1); draws it when d is true */
+function chain(t,d){
+ let x=S.cx,y=S.cy;const M=Math.min(+circ.value,S.c.length),P=new Path2D,Q=new Path2D,L=new Path2D;
+ L.moveTo(x,y);
+ for(let i=0;i<M;i++){const c=S.c[i],a=TAU*c.k*t+c.ph,nx=x+c.r*Math.cos(a),ny=y+c.r*Math.sin(a);
+  if(d&&c.r>.6){const q=c.k>0?P:Q;q.moveTo(x+c.r,y);q.arc(x,y,c.r,0,TAU)}
+  L.lineTo(nx,ny);x=nx;y=ny}
+ if(d){E.lineWidth=1;E.strokeStyle='rgba(255,150,200,.24)';E.stroke(P);E.strokeStyle='rgba(120,220,255,.24)';E.stroke(Q);
+  E.strokeStyle='rgba(255,255,255,.6)';E.stroke(L)}
+ return[x,y]}
+
+function hud(){if(S){const M=Math.min(+circ.value,S.c.length);hudEl.textContent=M+' circles, '+Math.min(M,18)+' notes'}}
+function build(p){S=dft(resample(p));t=0;prev=null;wipe();if(A)voices();hud()}
+
+/* audio: each big circle becomes a pentatonic oscillator; spin direction sets the stereo side */
+function startAudio(){
+ if(A){A.resume();return}
+ A=new(window.AudioContext||window.webkitAudioContext)();
+ bus=A.createGain();lp=A.createBiquadFilter();lp.frequency.value=2800;
+ const cp=A.createDynamicsCompressor(),d=A.createDelay(1),fb=A.createGain(),w=A.createGain();
+ d.delayTime.value=.33;fb.gain.value=.45;w.gain.value=.45;
+ bus.connect(lp);lp.connect(cp);lp.connect(d);d.connect(fb);fb.connect(d);d.connect(w);w.connect(cp);cp.connect(A.destination);
+ if(S)voices()}
+function kill(){if(!A)return;vs.forEach(v=>{v.g.gain.cancelScheduledValues(0);v.g.gain.setTargetAtTime(0,A.currentTime,.04);v.o.stop(A.currentTime+.3)});vs=[]}
+function voices(){
+ kill();const mx=S.c[0].r;
+ for(let i=0;i<Math.min(18,S.c.length);i++){const c=S.c[i],k=Math.abs(c.k)-1;if(k<0)continue;
+  const f=110*Math.pow(2,(SC[k%5]+12*Math.floor(k/5))/12);if(f>3500)continue;
+  const o=A.createOscillator(),g=A.createGain(),p=A.createStereoPanner();
+  o.type=i%3?'sine':'triangle';o.frequency.value=f;g.gain.value=0;p.pan.value=c.k<0?-.7:.7;
+  o.connect(g);g.connect(p);p.connect(bus);o.start();vs.push({o,g,i,b:.11*Math.pow(c.r/mx,.7)})}}
+function snd(v){on=v;if(v)startAudio();if(bus)bus.gain.setTargetAtTime(v?.9:0,A.currentTime,.1);mu.textContent='sound: '+(v?'on':'off')}
+
+/* built-in shapes */
+const R=()=>Math.min(W,H)*.3,PS={
+ heart:a=>{const s=R()/17;return[W/2+s*16*Math.sin(a)**3,H/2-s*(13*Math.cos(a)-5*Math.cos(2*a)-2*Math.cos(3*a)-Math.cos(4*a)+2.5)]},
+ inf:a=>{const d=1+Math.sin(a)**2,s=R()*1.35;return[W/2+s*Math.cos(a)/d,H/2+s*Math.sin(a)*Math.cos(a)/d]},
+ star:a=>{const r=R()*(.42+.58*Math.abs(Math.cos(a*2.5))**1.4);return[W/2+r*Math.sin(a),H/2-r*Math.cos(a)]},
+ burst:a=>{const r=R()*1.05*(.28+.72*Math.abs(Math.cos(a*6))**2.2);return[W/2+r*Math.cos(a),H/2+r*Math.sin(a)]}};
+function preset(n){const p=[];for(let i=0;i<720;i++)p.push(PS[n](i/720*TAU));build(p)}
+
+/* input */
+ce.onpointerdown=e=>{S=null;kill();if(!on)snd(1);drawing=1;raw=[[e.clientX,e.clientY]];wipe();hudEl.textContent='';ce.setPointerCapture(e.pointerId)};
+ce.onpointermove=e=>{
+ if(drawing){const l=raw[raw.length-1];if(Math.hypot(e.clientX-l[0],e.clientY-l[1])>3)raw.push([e.clientX,e.clientY])}
+ else if(lp)lp.frequency.setTargetAtTime(300+Math.pow(1-e.clientY/H,2)*6000,A.currentTime,.05)};
+ce.onpointerup=ce.onpointercancel=()=>{if(!drawing)return;drawing=0;if(raw.length>8)build(raw)};
+document.querySelectorAll('[data-s]').forEach(b=>b.onclick=()=>{if(!on)snd(1);preset(b.dataset.s)});
+mu.onclick=()=>snd(!on);circ.oninput=hud;addEventListener('resize',fit);
+
+/* render loop */
+function loop(now){
+ requestAnimationFrame(loop);
+ const dt=Math.min(.05,(now-(loop.l||now))/1000);loop.l=now;
+ E.clearRect(0,0,W,H);
+ T.globalCompositeOperation='source-over';T.fillStyle='rgba('+BG+',.07)';T.fillRect(0,0,W,H);
+ if(drawing&&raw.length>1){E.lineWidth=3;E.lineCap=E.lineJoin='round';E.strokeStyle='#fff';E.shadowColor='#8fa6ff';E.shadowBlur=18;
+  E.beginPath();raw.forEach((p,i)=>i?E.lineTo(p[0],p[1]):E.moveTo(p[0],p[1]));E.stroke();E.shadowBlur=0}
+ if(!S)return;
+ const M=Math.min(+circ.value,S.c.length),n=6;
+ T.globalCompositeOperation='lighter';T.lineCap='round';
+ for(let s=0;s<n;s++){
+  t+=dt*spd.value/7/n;if(t>1)t-=1;
+  const q=chain(t,s==n-1),h=(t*720+now/20)%360;
+  if(prev){T.beginPath();T.moveTo(prev[0],prev[1]);T.lineTo(q[0],q[1]);
+   T.strokeStyle='hsla('+h+',100%,62%,.9)';T.lineWidth=2.2;T.stroke();
+   T.strokeStyle='hsla('+h+',100%,60%,.1)';T.lineWidth=9;T.stroke()}
+  prev=q}
+ const h=(t*720+now/20)%360;
+ E.fillStyle='#fff';E.beginPath();E.arc(prev[0],prev[1],3.5,0,TAU);E.fill();
+ for(let i=0;i<3;i++)parts.push({x:prev[0],y:prev[1],vx:(Math.random()-.5)*90,vy:(Math.random()-.5)*90,l:1,h});
+ parts=parts.filter(p=>(p.l-=dt*.8)>0);if(parts.length>500)parts.splice(0,parts.length-500);
+ for(const p of parts){p.x+=p.vx*dt;p.y+=p.vy*dt;T.fillStyle='hsla('+p.h+',100%,65%,'+p.l*.6+')';T.beginPath();T.arc(p.x,p.y,1+p.l*1.4,0,TAU);T.fill()}
+ if(A&&on)for(const v of vs){const c=S.c[v.i];
+  v.g.gain.setTargetAtTime(v.i<M?v.b*(.55+.45*Math.sin(TAU*c.k*t+c.ph)):0,A.currentTime,.05)}}
+
+fit();preset('burst');requestAnimationFrame(loop);
+</script>
+</body>
+</html>
